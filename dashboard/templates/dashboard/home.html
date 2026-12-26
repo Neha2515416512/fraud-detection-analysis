@@ -1,0 +1,54 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Upload transactions · Fraud Review Desk{% endblock %}
+{% block content %}
+<h1>Fraud Review Desk</h1>
+<p class="muted">Upload transaction data to review existing scores or run the experimental screening rules.</p>
+
+<div class="notice">
+  <strong>Important:</strong> Raw transaction scores use transparent starter heuristics, not a trained or validated fraud model.
+  They are not calibrated probabilities and must not automatically approve, decline, or block payments.
+</div>
+
+{% if llm_configured %}
+<div class="notice info">
+  Cloud narratives are enabled. Transaction amount, international status, 24-hour velocity, and risk details
+  are sent to your configured provider when you submit. Customer and transaction identifiers are not sent as supplied;
+  the app substitutes temporary row references. Agree below for each upload.
+</div>
+{% else %}
+<div class="notice info">
+  Cloud narratives are not configured, so uploads stay local and results contain risk scores only.
+  To enable narratives, set <code>LLM_API_KEY</code> and <code>LLM_MODEL</code> in your root <code>.env</code> file.
+</div>
+{% endif %}
+
+<section class="card">
+  <h2>Upload a CSV</h2>
+  <p>Up to {{ max_transactions }} transactions per upload; files must be 5 MB or smaller.</p>
+  <p>
+    <a href="{% url 'download_template' %}">Download a blank raw-transaction CSV template</a>
+    or <a href="{% url 'download_example_input' %}">download the example Excel workbook</a>.
+  </p>
+  <p class="muted">
+    Raw CSV/Excel required columns: <code>transaction_id, amount, is_international, velocity_24h</code>.
+    Optional heuristic inputs include <code>velocity_1h, credit_limit, account_tenure_days, txn_hour</code>.
+    Scored CSVs must include <code>fraud_probability, risk_score, risk_band, recommended_action</code>
+    and the raw identifier/amount/velocity fields.
+  </p>
+
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<div class="errors">{{ form.non_field_errors }}</div>{% endif %}
+    <label for="{{ form.file.id_for_label }}">{{ form.file.label }}</label>
+    {{ form.file }}
+    {% for error in form.file.errors %}<div class="errors">{{ error }}</div>{% endfor %}
+    {% if llm_configured %}
+      <label class="checkbox-label" for="{{ form.confirm_cloud_processing.id_for_label }}">
+        {{ form.confirm_cloud_processing }}{{ form.confirm_cloud_processing.label }}
+      </label>
+      {% for error in form.confirm_cloud_processing.errors %}<div class="errors">{{ error }}</div>{% endfor %}
+    {% endif %}
+    <button type="submit">Review transactions</button>
+  </form>
+</section>
+{% endblock %}

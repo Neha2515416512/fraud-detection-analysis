@@ -1,0 +1,74 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Processing upload · Fraud Review Desk{% endblock %}
+{% block content %}
+<h1>Processing transactions</h1>
+<p class="muted">This page updates as the upload is validated, scored, and narrated.</p>
+
+<section class="card" aria-live="polite">
+  <h2 id="phase">Queued</h2>
+  <p id="job-message">{{ job.message }}</p>
+  <progress id="job-progress" max="100" value="{{ job.progress }}">0%</progress>
+  <p id="job-percent">{{ job.progress }}%</p>
+  <div id="job-error" class="notice" hidden></div>
+  <p>
+    <a id="results-link" class="button" href="#" hidden>View results</a>
+    <a id="home-link" class="button secondary" href="{% url 'home' %}" hidden>Upload another file</a>
+  </p>
+  <h2>Activity log</h2>
+  <ul id="job-logs" aria-live="polite">
+    {% for entry in job.logs %}<li>{{ entry }}</li>{% endfor %}
+  </ul>
+</section>
+
+<script>
+  (() => {
+    const statusUrl = "{{ job_status_url|escapejs }}";
+    const progress = document.getElementById("job-progress");
+    const percent = document.getElementById("job-percent");
+    const message = document.getElementById("job-message");
+    const phase = document.getElementById("phase");
+    const logs = document.getElementById("job-logs");
+    const error = document.getElementById("job-error");
+    const resultsLink = document.getElementById("results-link");
+    const homeLink = document.getElementById("home-link");
+    let stopped = false;
+
+    async function refreshStatus() {
+      if (stopped) return;
+      try {
+        const response = await fetch(statusUrl, {cache: "no-store"});
+        if (!response.ok) throw new Error("Status request failed.");
+        const job = await response.json();
+        progress.value = job.progress;
+        percent.textContent = `${job.progress}%`;
+        phase.textContent = job.phase.replaceAll("_", " ");
+        message.textContent = job.message;
+        logs.replaceChildren(...job.logs.map((entry) => {
+          const item = document.createElement("li");
+          item.textContent = entry;
+          return item;
+        }));
+
+        if (job.status === "completed") {
+          stopped = true;
+          resultsLink.href = job.results_url;
+          resultsLink.hidden = false;
+          return;
+        }
+        if (job.status === "failed") {
+          stopped = true;
+          error.hidden = false;
+          error.textContent = job.message;
+          homeLink.hidden = false;
+          return;
+        }
+      } catch (_error) {
+        message.textContent = "Unable to refresh status; retrying shortly.";
+      }
+      window.setTimeout(refreshStatus, 1000);
+    }
+
+    window.setTimeout(refreshStatus, 500);
+  })();
+</script>
+{% endblock %}

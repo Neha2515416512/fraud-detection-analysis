@@ -1,0 +1,62 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Risk results · Fraud Review Desk{% endblock %}
+{% block content %}
+<h1>Risk review results</h1>
+<p class="muted">
+  {% if mode == "raw" %}Raw transactions screened with the experimental rule-based baseline.{% else %}Uploaded scores validated for review.{% endif %}
+  Results remain in this local session for up to 30 minutes.
+</p>
+
+{% if heuristic_notice %}
+<div class="notice">
+  <strong>Not a validated fraud model:</strong> these rule-based scores are not calibrated probabilities.
+  Use them only to prioritize human review; do not use them to automatically authorize or block transactions.
+</div>
+{% endif %}
+{% if narrative_errors %}
+<div class="notice">{{ narrative_errors }} cloud narrative request(s) failed after retries. See the row-level error in the CSV export.</div>
+{% endif %}
+
+<div class="grid">
+  <div class="metric"><span class="muted">Transactions</span><strong>{{ record_count }}</strong></div>
+  <div class="metric"><span class="muted">High risk</span><strong>{{ high_count }}</strong></div>
+  <div class="metric"><span class="muted">Medium risk</span><strong>{{ medium_count }}</strong></div>
+  <div class="metric"><span class="muted">Low risk</span><strong>{{ low_count }}</strong></div>
+  <div class="metric"><span class="muted">Average score</span><strong>{{ average_score }}</strong></div>
+</div>
+
+<p style="margin:20px 0">
+  <a class="button" href="{% url 'download_results' result_id %}">Download results CSV</a>
+  <a class="button secondary" href="{% url 'home' %}">Upload another file</a>
+</p>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th>Transaction</th><th>Amount</th><th>International</th><th>24h velocity</th>
+        <th>Risk score</th><th>Band</th><th>Recommended action</th><th>Risk factors / narration</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in records %}
+      <tr>
+        <td>{{ row.transaction_id }}</td>
+        <td>{{ row.amount }} {{ row.currency_code|default:"" }}</td>
+        <td>{{ row.is_international|yesno:"Yes,No" }}</td>
+        <td>{{ row.velocity_24h }}</td>
+        <td>{{ row.risk_score }}</td>
+        <td><span class="badge {{ row.risk_band }}">{{ row.risk_band }}</span></td>
+        <td>{{ row.recommended_action }}</td>
+        <td>
+          {% if row.narration %}<strong>{{ row.narration }}</strong>{% endif %}
+          {% if row.risk_factors %}<span>{{ row.risk_factors }}</span>{% endif %}
+          {% if row.action_plan %}<br><span class="muted">{{ row.action_plan }}</span>{% endif %}
+          {% if not row.narration and not row.risk_factors and not row.action_plan %}—{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

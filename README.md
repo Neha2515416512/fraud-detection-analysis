@@ -1,11 +1,11 @@
-# Credit Card Fraud Detection: ML Risk Scoring + GenAI Analyst Narratives
+# Credit Card Fraud Review: Risk Screening + Cloud Analyst Narratives
 
-An end-to-end fraud detection pipeline in two stages:
+This project provides a local Django review app with two input paths:
 
-1. **Machine learning** scores every transaction for fraud risk, handling severe class imbalance and explaining each prediction with SHAP.
-2. **Generative AI** (Llama 3.3 70B on Groq) turns each scored transaction into a plain-English explanation and a step-by-step action plan for the fraud operations team.
+1. Upload transactions that already have risk scores, or upload raw transactions for an experimental, transparent rule-based risk screen.
+2. Optionally generate analyst narratives through a configurable OpenAI-compatible cloud API.
 
-The result is a risk report that is accurate, explainable and readable by non-technical analysts.
+The app is local-only and intended to support human review. The raw-data rules are not a trained, calibrated, or validated fraud model and must not be used to automatically authorize or block payments.
 
 ---
 
@@ -13,30 +13,28 @@ The result is a risk report that is accurate, explainable and readable by non-te
 
 ```mermaid
 flowchart LR
-    A[(Transaction data<br/>Excel)] --> B[Feature engineering<br/>velocity, amount,<br/>international flag]
-    B --> C[Class imbalance<br/>SMOTE + stratified k-fold]
-    C --> D[Model benchmarking<br/>LogReg, Random Forest,<br/>XGBoost, LightGBM,<br/>Isolation Forest]
-    D --> E[Risk scoring<br/>0-100 score, risk band,<br/>recommended action]
-    E --> F[SHAP explanations]
-    E --> G[(fraud_risk_scores.csv)]
-    G --> H[GenAI narration<br/>Llama 3.3 70B via Groq<br/>JSON mode]
-    H --> I[(fraud_risk_scores_llm.csv<br/>+ narration + action plan)]
+    A[(Raw transactions CSV)] --> B[Experimental transparent<br/>rule-based screen]
+    C[(Already-scored CSV)] --> D[Validate existing scores]
+    B --> E[Risk band + review factors]
+    D --> E
+    E --> F{Cloud provider configured<br/>and upload consented?}
+    F -->|Yes| G[Cloud narrative]
+    F -->|No| H[Local results only]
+    G --> I[Review results + CSV export]
+    H --> I
 ```
 
 ---
 
-## Stage 1: Machine learning risk scoring
+## Raw transaction screening
 
-- **Feature engineering:** behavioural risk signals including 24-hour transaction velocity, transaction amount and an international-transaction flag, with categorical encoding and scaling
-- **Class imbalance:** fraud is rare, so the pipeline uses SMOTE oversampling and stratified k-fold cross-validation
-- **Model benchmarking:** supervised classifiers (Logistic Regression, Random Forest, XGBoost, LightGBM) compared against unsupervised anomaly detection (Isolation Forest)
-- **Evaluation:** ROC-AUC, PR-AUC, F1 and confusion matrices. PR-AUC matters most here, because with very few fraud cases a model can score high accuracy while missing most fraud.
-- **Risk scoring:** fraud probability is converted to a 0-100 risk score with a risk band (for example Low or High) and a recommended action (for example Approve)
-- **Explainability:** SHAP shows which features drove each prediction, supporting model transparency and audit requirements
+`Fraud_Detection.py` is currently only an ML-library setup stub; no trained model or validated prediction pipeline is included. The Django app's raw CSV path therefore uses a clearly labeled experimental rules baseline. It considers transaction velocity, international status, credit-limit utilization, account tenure, and transaction hour when those columns are present. It does not use `is_fraud` labels when calculating a score, and it leaves `fraud_probability` blank rather than presenting the heuristic score as a probability.
+
+Use the app to prioritize human review, not to make payment decisions. Before production use, replace the baseline with a model trained and independently validated on representative, appropriately governed data.
 
 ## Stage 2: GenAI analyst narratives (`fraud_llm.py`)
 
-Reads `fraud_risk_scores.csv` and calls **Llama 3.3 70B (`llama-3.3-70b-versatile`) on Groq** for each transaction to add two columns:
+The standalone script reads `fraud_risk_scores.csv`; the Django app can also generate narratives automatically when cloud configuration is present and you consent for that upload. Configure any provider that supports the OpenAI-compatible Chat Completions API and JSON mode using `LLM_API_KEY`, `LLM_MODEL`, and optionally `LLM_BASE_URL`.
 
 | Column | Content |
 |---|---|
@@ -60,7 +58,7 @@ From `fraud_risk_scores_llm.csv`:
 |---|---|---|---|---|---|---|
 | TXN000001 | 321.52 | No | 1 | 9.6 | Low | Approve |
 
-**Narration (generated):** the model explains that the transaction has a low risk score and fraud probability, and that the amount is typical for a domestic purchase, so the operations team can approve it with confidence.
+Narrative content is generated from the fields sent to the configured provider. Treat it as an aid for human review, not as a payment decision.
 
 ---
 
@@ -69,11 +67,10 @@ From `fraud_risk_scores_llm.csv`:
 | Area | Tools |
 |---|---|
 | Data | Python, Pandas, NumPy, OpenPyXL |
-| Machine learning | Scikit-learn, XGBoost, LightGBM, Isolation Forest |
-| Imbalanced learning | imbalanced-learn (SMOTE), category-encoders |
-| Explainability | SHAP |
+| Web application | Django |
+| Raw-data screening | Experimental transparent rules (not a trained model) |
 | Visualisation | Matplotlib, Seaborn |
-| Generative AI | Groq API, Llama 3.3 70B |
+| Generative AI | Configurable OpenAI-compatible cloud API |
 
 ---
 
@@ -81,6 +78,10 @@ From `fraud_risk_scores_llm.csv`:
 
 ```
 fraud-detection-analysis/
+├── manage.py                         # Django local app entry point
+├── dashboard/                        # Upload, scoring, results, and CSV export
+├── fraud_web/                        # Local-only Django project settings
+├── example_input/                    # Example Excel workbook for app testing
 ├── Fraud_Detection.py                # Stage 1: environment and library setup
 ├── fraud_llm.py                      # Stage 2: GenAI narration and action plans
 ├── fraud_detection_data_model-1.xlsx # Input transaction data
@@ -91,30 +92,64 @@ fraud-detection-analysis/
 
 ---
 
-## Quick start
+## Run the web app (macOS)
+
+Run these steps in Terminal, in order, from the project directory.
+
+### 1. Install prerequisites
+
+This is a one-time setup. If Homebrew or these packages are already installed, Homebrew will leave them in place.
 
 ```bash
-git clone https://github.com/Neha2515416512/fraud-detection-analysis.git
-cd fraud-detection-analysis
-python -m venv venv
-source venv/bin/activate          # Windows: .\venv\Scripts\Activate.ps1
-pip install -r Requirements.txt
-
-# Stage 1 output (fraud_risk_scores.csv) is already included.
-# Stage 2: add GenAI narratives (needs a free Groq API key)
-echo "GROQ_API_KEY=your_key_here" > .env
-python fraud_llm.py
+brew install python@3.12 libomp
 ```
 
-Get a free Groq API key at [console.groq.com](https://console.groq.com/).
+### 2. Open the project and install Python packages
 
----
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -r Requirements.txt
+```
 
-## Roadmap
+If `.venv` already exists and uses Python 3.12, you can skip the `python3.12 -m venv .venv` line. Run the activation and package-install commands whenever you set up a new environment or update dependencies.
 
-- Serve the model behind a FastAPI endpoint for real-time scoring
-- Add a dashboard for risk bands and SHAP explanations
-- Batch and cache LLM calls to reduce cost at higher volumes
+### 3. (Optional) Configure cloud narratives
+
+The app works locally without cloud credentials. To enable automatic narratives, edit the root `.env` file and add your provider's settings. Do not replace existing credentials:
+
+```dotenv
+LLM_API_KEY=your_provider_api_key
+LLM_MODEL=your_provider_model_name
+LLM_BASE_URL=https://api.openai.com/v1
+```
+
+`LLM_BASE_URL` is optional for OpenAI; set it to your provider's OpenAI-compatible endpoint for other providers. The app asks for consent on each upload before sending transaction features to that provider.
+
+### 4. (Optional) Check the app
+
+With `.venv` activated and your current directory set to the project folder:
+
+```bash
+python manage.py check
+python manage.py test dashboard
+```
+
+### 5. Start the app
+
+```bash
+source .venv/bin/activate
+python manage.py runserver 127.0.0.1:8000
+```
+
+Open **http://127.0.0.1:8000/** in your browser. Keep the Terminal window open while using the app; press **Ctrl+C** there to stop the server. If port 8000 is already in use, stop the other local server before starting another one.
+
+### 6. Test with the example workbook
+
+On the home page, upload [`example_input/fraud_detection_data_model-1.xlsx`](./example_input/fraud_detection_data_model-1.xlsx). The app reads its `Sample Data` worksheet, then displays a job page with live progress and an activity log. When processing finishes, select **View results** or download the results CSV. You can also upload a scored CSV or download the app's blank CSV template.
+
+Uploads are limited to 100 transactions. Results remain in local process memory for 30 minutes. The raw-data scoring rules are experimental and not a validated fraud model; use results only to support human review, never to automatically approve or block payments.
 
 ---
 

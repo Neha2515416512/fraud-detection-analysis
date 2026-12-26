@@ -1,8 +1,8 @@
-"""
+r"""
 fraud_llm_narration.py
 ----------------------
-Reads `fraud_risk_scores.csv` (output of the ML model) and uses Groq's
-llama-3.3-70b-versatile to add two columns:
+Reads `fraud_risk_scores.csv` (output of the ML model) and uses a
+configurable OpenAI-compatible cloud chat API to add two columns:
 
     - narration   : 2-3 sentence plain-English explanation
     - action_plan : numbered next steps for the fraud ops team
@@ -14,9 +14,11 @@ Setup
 1. Activate your venv:
        .\venv\Scripts\Activate.ps1
 2. Install dependencies:
-       pip install pandas groq python-dotenv tqdm
+       pip install pandas openai python-dotenv tqdm
 3. Create a .env file in the same folder as this script with:
-       GROQ_API_KEY=gsk_xxxxxxxxxxxxxxxxxxxx
+       LLM_API_KEY=your_provider_api_key
+       LLM_MODEL=your_provider_model_name
+       LLM_BASE_URL=https://api.openai.com/v1
 4. Run:
        python fraud_llm_narration.py
 """
@@ -28,10 +30,11 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Optional
 
 import pandas as pd
 from dotenv import load_dotenv
-from groq import Groq
+from openai import OpenAI
 from tqdm import tqdm
 
 
@@ -42,15 +45,17 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 INPUT_CSV  = SCRIPT_DIR / "fraud_risk_scores.csv"
 OUTPUT_CSV = SCRIPT_DIR / "fraud_risk_scores_llm.csv"
 
-LLM_MODEL   = "llama-3.3-70b-versatile"
 TEMPERATURE = 0.2
 MAX_TOKENS  = 400
 MAX_RETRIES = 2
+DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 SYSTEM_PROMPT = (
     "You are a senior fraud-risk analyst at a card-issuing bank. "
-    "For each transaction, you receive the ML model output (risk score, band, "
+    "For each transaction, you receive risk outputs (risk score, band, "
     "recommended action) and the underlying features. "
+    "Some scores may be experimental heuristics, not calibrated probabilities; "
+    "never describe a heuristic score as a probability. "
     "You must produce a concise, professional explanation and a clear, "
     "numbered plan of action for the operations team. "
     "Be specific - reference the actual values (amount, velocity, "
@@ -64,37 +69,62 @@ SYSTEM_PROMPT = (
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def load_api_key() -> None:
-    """Load GROQ_API_KEY from a .env file next to this script."""
+def load_llm_config(required: bool = True) -> Optional[tuple[str, str, str]]:
+    """Load cloud API settings; optionally allow an unconfigured local-only run."""
     load_dotenv(SCRIPT_DIR / ".env")
-    if not os.getenv("GROQ_API_KEY"):
+    api_key = os.getenv("LLM_API_KEY", "").strip()
+    model = os.getenv("LLM_MODEL", "").strip()
+    base_url = os.getenv("LLM_BASE_URL", "").strip() or DEFAULT_BASE_URL
+
+    missing = [
+        name for name, value in (("LLM_API_KEY", api_key), ("LLM_MODEL", model))
+        if not value
+    ]
+    if missing and required:
         sys.exit(
-            "GROQ_API_KEY not set. Create a .env file next to this script "
-            "with a line like:\n    GROQ_API_KEY=gsk_xxxxxxxxxxxxxxxxxxxx"
+            f"{', '.join(missing)} not set. Add them to a .env file next to "
+            "this script. See .env.example for the required settings."
         )
+    if missing:
+        return None
+    return api_key, base_url, model
 
 
 def build_user_prompt(row: dict) -> str:
     """Format one transaction row for the LLM."""
+    currency_code = row.get("currency_code")
+    if pd.isna(currency_code) or not str(currency_code).strip():
+        amount = f"${row['amount']:.2f}"
+    else:
+        amount = f"{row['amount']:.2f} {str(currency_code).strip()}"
+
+    if row.get("scoring_method") == "experimental_rule_based":
+        risk_context = (
+            "Experimental rule-based risk score (not a calibrated fraud "
+            f"probability): {row['risk_score']}/100\n"
+        )
+    else:
+        risk_context = f"ML fraud probability: {row['fraud_probability']:.3f}\n"
+
     return (
         f"Transaction ID: {row['transaction_id']}\n"
-        f"Amount: ${row['amount']:.2f}\n"
+        f"Amount: {amount}\n"
         f"International transaction: {'Yes' if row['is_international'] else 'No'}\n"
         f"Velocity (txns in last 24h): {row['velocity_24h']}\n"
-        f"ML fraud probability: {row['fraud_probability']:.3f}\n"
+        f"{risk_context}"
         f"Risk score (0-100): {row['risk_score']}\n"
         f"Risk band: {row['risk_band']}\n"
-        f"Recommended action (from model): {row['recommended_action']}\n\n"
+        f"Recommended review action: {row['recommended_action']}\n\n"
         'Return JSON: {"narration": "...", "action_plan": ["...", "..."]}'
     )
 
 
-def llm_explain(client: Groq, row: dict) -> dict:
-    """Call Groq, parse JSON, return {narration, action_plan}."""
+def llm_explain(client: OpenAI, model: str, row: dict) -> dict:
+    """Call the configured cloud API, parse JSON, return narration and plan."""
     for attempt in range(MAX_RETRIES + 1):
         try:
             resp = client.chat.completions.create(
-                model=LLM_MODEL,
+                model=model,
                 messages=[
                     {"role": "system", "content": SYSTEM_PROMPT},
                     {"role": "user",   "content": build_user_prompt(row)},
@@ -123,7 +153,7 @@ def format_plan(steps: list) -> str:
 # Main
 # ---------------------------------------------------------------------------
 def main() -> None:
-    load_api_key()
+    api_key, base_url, model = load_llm_config()
 
     if not INPUT_CSV.exists():
         sys.exit(f"Input file not found: {INPUT_CSV}")
@@ -139,11 +169,11 @@ def main() -> None:
     if missing:
         sys.exit(f"Input CSV is missing required columns: {sorted(missing)}")
 
-    client = Groq()  # picks up GROQ_API_KEY from env
+    client = OpenAI(api_key=api_key, base_url=base_url, max_retries=0)
 
     narrations, action_plans = [], []
     for _, row in tqdm(df.iterrows(), total=len(df), desc="LLM enriching"):
-        out = llm_explain(client, row.to_dict())
+        out = llm_explain(client, model, row.to_dict())
         narrations.append(out["narration"])
         action_plans.append(format_plan(out["action_plan"]))
 
