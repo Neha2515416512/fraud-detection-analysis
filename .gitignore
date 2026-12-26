@@ -3,6 +3,9 @@
 !.env.example
 venv/
 .venv/
+env/
+local.sqlite3
 __pycache__/
 *.py[cod]
 ~$*.xlsx
+.DS_Store
