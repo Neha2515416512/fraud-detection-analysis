@@ -1,11 +1,13 @@
-# Credit Card Fraud Review: Risk Screening + Cloud Analyst Narratives
+# Credit Card Fraud Review
 
-This project provides a local Django review app with two input paths:
+Fraud Review Desk is a local Django application for screening transaction data and reviewing optional AI-generated analyst narratives.
 
-1. Upload transactions that already have risk scores, or upload raw transactions for an experimental, transparent rule-based risk screen.
-2. Optionally generate analyst narratives through a configurable OpenAI-compatible cloud API.
+The app supports two upload modes:
 
-The app is local-only and intended to support human review. The raw-data rules are not a trained, calibrated, or validated fraud model and must not be used to automatically authorize or block payments.
+- **Raw transactions:** Applies an experimental, transparent rule-based score.
+- **Pre-scored transactions:** Validates supplied fraud probabilities and risk outputs.
+
+An OpenAI-compatible API can optionally turn the review results into concise narratives and action plans. The app is intended for human review only. Raw-data scores are not calibrated probabilities and must not be used to approve or decline payments automatically.
 
 ---
 
@@ -26,15 +28,35 @@ flowchart LR
 
 ---
 
-## Raw transaction screening
+## Risk screening
 
-`Fraud_Detection.py` is currently only an ML-library setup stub; no trained model or validated prediction pipeline is included. The Django app's raw CSV path therefore uses a clearly labeled experimental rules baseline. It considers transaction velocity, international status, credit-limit utilization, account tenure, and transaction hour when those columns are present. It does not use `is_fraud` labels when calculating a score, and it leaves `fraud_probability` blank rather than presenting the heuristic score as a probability.
+`Fraud_Detection.py` is an environment and library setup stub. It does not contain a trained or validated fraud model.
 
-Use the app to prioritize human review, not to make payment decisions. Before production use, replace the baseline with a model trained and independently validated on representative, appropriately governed data.
+The Django app's raw-data baseline uses these factors when present:
 
-## Stage 2: GenAI analyst narratives (`fraud_llm.py`)
+- 1-hour and 24-hour transaction velocity
+- International transaction status
+- Amount as a percentage of credit limit
+- Account tenure
+- Overnight transaction hour
 
-The standalone script reads `fraud_risk_scores.csv`; the Django app can also generate narratives automatically when cloud configuration is present and you consent for that upload. Configure any provider that supports the OpenAI-compatible Chat Completions API and JSON mode using `LLM_API_KEY`, `LLM_MODEL`, and optionally `LLM_BASE_URL`.
+The rules ignore `is_fraud` labels and return `fraud_probability = null`. The resulting score is only a prioritization aid and must not be described as a calibrated fraud probability.
+
+## AI narratives
+
+The standalone script in `fraud_llm.py` reads `fraud_risk_scores.csv`. The web app can also generate narratives after an upload when cloud settings are configured and the user gives explicit consent.
+
+Configure a provider that supports the OpenAI-compatible Chat Completions API and JSON mode:
+
+```dotenv
+LLM_API_KEY=your_provider_api_key
+LLM_MODEL=your_provider_model_name
+LLM_BASE_URL=https://provider.example/v1
+```
+
+`LLM_API_KEY` and `LLM_MODEL` are required. `LLM_BASE_URL` is optional and defaults to `https://api.openai.com/v1`.
+
+> Never commit real credentials. If an API key is exposed in a terminal, chat, version control, or another public location, revoke it and create a replacement key.
 
 | Column | Content |
 |---|---|
@@ -67,7 +89,7 @@ Narrative content is generated from the fields sent to the configured provider. 
 | Area | Tools |
 |---|---|
 | Data | Python, Pandas, NumPy, OpenPyXL |
-| Web application | Django |
+| Web application | Django 5.2 |
 | Raw-data screening | Experimental transparent rules (not a trained model) |
 | Visualisation | Matplotlib, Seaborn |
 | Generative AI | Configurable OpenAI-compatible cloud API |
@@ -82,8 +104,8 @@ fraud-detection-analysis/
 ├── dashboard/                        # Upload, scoring, results, and CSV export
 ├── fraud_web/                        # Local-only Django project settings
 ├── example_input/                    # Example Excel workbook for app testing
-├── Fraud_Detection.py                # Stage 1: environment and library setup
-├── fraud_llm.py                      # Stage 2: GenAI narration and action plans
+├── Fraud_Detection.py                # ML environment/library setup stub
+├── fraud_llm.py                      # GenAI narration and action-plan script
 ├── fraud_detection_data_model-1.xlsx # Input transaction data
 ├── fraud_risk_scores.csv             # Stage 1 output
 ├── fraud_risk_scores_llm.csv         # Stage 2 output
@@ -92,64 +114,86 @@ fraud-detection-analysis/
 
 ---
 
-## Run the web app (macOS)
+## macOS setup
 
-Run these steps in Terminal, in order, from the project directory.
-
-### 1. Install prerequisites
-
-This is a one-time setup. If Homebrew or these packages are already installed, Homebrew will leave them in place.
+From the project directory:
 
 ```bash
 brew install python@3.12 libomp
-```
-
-### 2. Open the project and install Python packages
-
-```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r Requirements.txt
 ```
 
-If `.venv` already exists and uses Python 3.12, you can skip the `python3.12 -m venv .venv` line. Run the activation and package-install commands whenever you set up a new environment or update dependencies.
+Python 3.10 or newer is supported; Python 3.12 is recommended.
 
-### 3. (Optional) Configure cloud narratives
+### Optional: configure cloud narratives
 
-The app works locally without cloud credentials. To enable automatic narratives, edit the root `.env` file and add your provider's settings. Do not replace existing credentials:
+Create a `.env` file in the project root:
 
 ```dotenv
 LLM_API_KEY=your_provider_api_key
 LLM_MODEL=your_provider_model_name
-LLM_BASE_URL=https://api.openai.com/v1
+LLM_BASE_URL=https://provider.example/v1
 ```
 
-`LLM_BASE_URL` is optional for OpenAI; set it to your provider's OpenAI-compatible endpoint for other providers. The app asks for consent on each upload before sending transaction features to that provider.
+The app works without cloud credentials. When credentials are configured, every upload requires consent before transaction features are sent to the provider. The app replaces the supplied transaction identifier with a temporary row reference in cloud prompts.
 
-### 4. (Optional) Check the app
-
-With `.venv` activated and your current directory set to the project folder:
+### Run validation checks
 
 ```bash
 python manage.py check
 python manage.py test dashboard
 ```
 
-### 5. Start the app
+### Start the app
 
 ```bash
 source .venv/bin/activate
 python manage.py runserver 127.0.0.1:8000
 ```
 
-Open **http://127.0.0.1:8000/** in your browser. Keep the Terminal window open while using the app; press **Ctrl+C** there to stop the server. If port 8000 is already in use, stop the other local server before starting another one.
+Open **http://127.0.0.1:8000/**. Keep the terminal open while using the app and press **Ctrl+C** to stop it.
 
-### 6. Test with the example workbook
+## Test the app
 
-On the home page, upload [`example_input/fraud_detection_data_model-1.xlsx`](./example_input/fraud_detection_data_model-1.xlsx). The app reads its `Sample Data` worksheet, then displays a job page with live progress and an activity log. When processing finishes, select **View results** or download the results CSV. You can also upload a scored CSV or download the app's blank CSV template.
+1. Open the home page.
+2. Upload [`example_input/fraud_detection_data_model-1.xlsx`](./example_input/fraud_detection_data_model-1.xlsx).
+3. The app reads the workbook's `Sample Data` worksheet and displays live job progress.
+4. Review the results or download the results CSV.
 
-Uploads are limited to 100 transactions. Results remain in local process memory for 30 minutes. The raw-data scoring rules are experimental and not a validated fraud model; use results only to support human review, never to automatically approve or block payments.
+You can also upload a `.csv` file or download the blank raw-transaction template from the home page.
+
+### Upload limits and data contract
+
+- Maximum 100 transactions per upload
+- Maximum file size of 5 MB
+- Results remain in local process memory for 30 minutes
+- Raw CSV/Excel uploads require `transaction_id`, `amount`, `is_international`, and `velocity_24h`
+- Optional raw-data fields: `velocity_1h`, `credit_limit`, `account_tenure_days`, and `txn_hour`
+- Pre-scored CSV/Excel uploads require `fraud_probability`, `risk_score`, `risk_band`, and `recommended_action` in addition to the four raw fields
+
+## Standalone LLM stage
+
+After creating `fraud_risk_scores.csv`, run:
+
+```bash
+python fraud_llm.py
+```
+
+The script validates required columns, retries failed provider requests, and writes `fraud_risk_scores_llm.csv` with `narration` and `action_plan` columns.
+
+## Docker
+
+The included Docker setup runs the app on port 8000:
+
+```bash
+docker build -t fraud-review-desk .
+docker run --rm -p 8000:8000 --env-file .env fraud-review-desk
+```
+
+Open **http://127.0.0.1:8000/**. Bind the container to loopback for local use only.
 
 ---
 
